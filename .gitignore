@@ -1,0 +1,9 @@
+/.env*
+/cubiomes/
+/node_modules/
+*.key
+*.pem
+*.wasm
+*.log
+.zig-cache/
+zig-out/

@@ -1,0 +1,13 @@
+{
+  "name": "seedseek-core",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test core.test.mjs",
+    "example": "node example.mjs"
+  }
+}
