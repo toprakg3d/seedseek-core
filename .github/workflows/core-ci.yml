@@ -1,0 +1,42 @@
+name: Core CI
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Seedseek Core tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the proposed merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test tracing, scoring and seed search
+        run: node --test core.test.mjs
+      - name: Verify the offline example
+        shell: bash
+        run: |
+          set -euo pipefail
+          node example.mjs | node --input-type=module -e '
+            import assert from "node:assert/strict"
+            import {readFileSync} from "node:fs"
+            const result = JSON.parse(readFileSync(0, "utf8"))
+            assert.equal(result.generator, "synthetic")
+            assert.equal(result.best.seed, "5")
+            assert.equal(result.best.scoreBps, 10000)
+          '
