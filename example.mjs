@@ -4,6 +4,8 @@ import {open} from 'node:fs/promises'
 import {W,H,SIZE,analyze,trace,inspect} from './trace.ts'
 import {coarseShape} from './coarse-shape.ts'
 import {replayTask} from './score.mjs'
+import {searchTurns} from './search.mjs'
+import {createFastWorld} from './fast-world.ts'
 import {createWorld} from './world.mjs'
 
 const task = {startSeed:'0', count:8, cx:0, cz:0}
@@ -57,31 +59,36 @@ async function readModule(path) {
   }
 }
 
-function search(generator) {
-  const finalTarget = makeTarget()
-  const fastTarget = coarseShape(finalTarget)
-  const best = replayTask(task,{fastTarget,finalTarget,
-    makeFast:generator.makeFast, makeFinal:generator.makeFinal})
+const finalTarget = makeTarget()
+const fastTarget = coarseShape(finalTarget)
+async function search(generator, turns) {
+  const options = {fastTarget, finalTarget, ...generator}
+  if (generator.variant) options.fastWorld = generator
+  const best = turns ? await searchTurns(task, options) : replayTask(task, options)
   console.log(JSON.stringify({
-    generator:generator === synthetic ? 'synthetic' : 'wasm',
+    generator:generator === synthetic ? 'synthetic' : generator.variant ?? 'wasm',
     target:{width:W, height:H, landPercent:inspect(finalTarget).percent},
     task, best
   },null,2))
 }
 
 const args = process.argv.slice(2)
+const turns = args[0] === '--turns'
+if (turns) args.shift()
 if (!args.length) {
-  search(synthetic)
-} else if (args.length === 2 && args[0] === '--wasm') {
+  await search(synthetic, turns)
+} else if (args.length === 2 && (args[0] === '--wasm' || (turns && args[0] === '--fast'))) {
   try {
-    const world = await createWorld(await readModule(args[1]))
-    try { search(world) }
+    const bytes = await readModule(args[1])
+    const world = args[0] === '--fast'
+      ? await createFastWorld(bytes,fastTarget,finalTarget) : await createWorld(bytes)
+    try { await search(world, turns) }
     finally { world.close() }
   } catch {
-    console.error('Provide a trusted local WASM file up to 16 MiB compatible with world.mjs.')
+    console.error('Check the selected engine and trusted local WASM file (up to 16 MiB).')
     process.exitCode = 1
   }
 } else {
-  console.error('Run node example.mjs or node example.mjs --wasm FILE')
+  console.error('Run node example.mjs [--turns] [--wasm FILE] or node example.mjs --turns --fast FILE')
   process.exitCode = 1
 }
