@@ -38,9 +38,10 @@ export async function createGpuScreen(device, truth, wgsl, capacity=MAX_BATCH) {
   const packedTruth = packMasks([truth]);
   screenBps(truth,truth); // Reject a constant target before touching the GPU.
   const module = device.createShaderModule({code:wgsl});
-  const pipeline = await device.createComputePipelineAsync({
-    layout:'auto',compute:{module,entryPoint:'main'}
+  const compile = entryPoint=>device.createComputePipelineAsync({
+    layout:'auto',compute:{module,entryPoint}
   });
+  const pipeline = await compile('main');
   const U=globalThis.GPUBufferUsage;
   const buffers=[];
   const allocate=(size,usage)=>{
@@ -56,27 +57,42 @@ export async function createGpuScreen(device, truth, wgsl, capacity=MAX_BATCH) {
     closed=true;
   }
   try {
-    const input=allocate(capacity*WORDS*4,U.STORAGE|U.COPY_DST);
+    const planeBytes=capacity*WORDS*4;
+    const input=allocate(2*planeBytes,U.STORAGE|U.COPY_DST);
     const target=allocate(WORDS*4,U.STORAGE|U.COPY_DST);
     const output=allocate(capacity*4,U.STORAGE|U.COPY_SRC);
     const readback=allocate(capacity*4,U.MAP_READ|U.COPY_DST);
     device.queue.writeBuffer(target,0,packedTruth);
-    const bindings=device.createBindGroup({
-      layout:pipeline.getBindGroupLayout(0),
+    const bind=p=>device.createBindGroup({
+      layout:p.getBindGroupLayout(0),
       entries:[input,target,output].map((buffer,binding)=>({binding,resource:{buffer}}))
     });
-    async function run(masks, signal) {
+    const normal={pipeline,bindings:bind(pipeline)};
+    let turns;
+    // Optional second plane contains 64x128 windows already rotated clockwise.
+    async function run(masks, signal, portraitMasks) {
       if (busy || closed || lost) throw new Error('Screen unavailable or busy');
       signal?.throwIfAborted();
       validateBatch(masks,capacity);
+      if (portraitMasks!==undefined && (!Array.isArray(portraitMasks) || portraitMasks.length!==masks.length))
+        throw new RangeError('Expected one portrait mask for each wide mask');
       const n=masks.length, packed=packMasks(masks);
+      const portrait=portraitMasks && packMasks(portraitMasks);
       busy=true;
       try {
+        if (portrait && !turns) {
+          const p=await compile('turns');
+          turns={pipeline:p,bindings:bind(p)};
+          signal?.throwIfAborted();
+          if (lost) throw new Error('Device lost');
+        }
+        const active=portrait ? turns : normal;
         device.queue.writeBuffer(input,0,packed);
+        if (portrait) device.queue.writeBuffer(input,planeBytes,portrait);
         const encoder=device.createCommandEncoder();
         const pass=encoder.beginComputePass();
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(0,bindings);
+        pass.setPipeline(active.pipeline);
+        pass.setBindGroup(0,active.bindings);
         pass.dispatchWorkgroups(n);
         pass.end();
         encoder.copyBufferToBuffer(output,0,readback,0,n*4);
